@@ -947,6 +947,11 @@ DisplayID defos_get_current_display()
 - (void)mouseEntered:(NSEvent*)event
 {
     is_mouse_in_view = true;
+    // AppKit can skip cursorUpdate: when the window moves under a stationary pointer.
+    if ([window isKeyWindow])
+    {
+        [current_cursor set];
+    }
     if (!is_cursor_clipped)
     {
         defos_emit_event(DEFOS_EVENT_MOUSE_ENTER);
@@ -969,16 +974,9 @@ DisplayID defos_get_current_display()
         defos_emit_event(DEFOS_EVENT_MOUSE_LEAVE);
     }
 }
-// For some reason this doesn't get called and the homonymous method
-// gets called on the view instead
-- (void)cursorUpdate:(NSEvent*)event
-{
-    [current_cursor set];
-}
 @end
 
-// The engine's content view receives cursorUpdate: instead of the tracker.
-// Hook it through the objc runtime so we don't depend on the view's class name (it was GLFWContentView before the engine dropped GLFW on macOS).
+// Use the same handler for our cursor tracking area and GLFW's own area on older engines.
 static void defos_view_cursor_update(id self, SEL _cmd, NSEvent* event)
 {
     [current_cursor set];
@@ -997,36 +995,55 @@ static void hook_view_cursor_update(NSView* view)
 }
 
 static DefOSMouseTracker* mouse_tracker = nil;
-static NSTrackingArea* tracking_area = nil;
+static NSTrackingArea* mouse_tracking_area = nil;
+static NSTrackingArea* cursor_tracking_area = nil;
 
 static void enable_mouse_tracking()
 {
-    if (tracking_area)
+    if (mouse_tracker)
     {
         return;
     }
+
     NSView* view = dmGraphics::GetNativeOSXNSView();
+    if (!view)
+    {
+        return;
+    }
+
     hook_view_cursor_update(view);
     mouse_tracker = [[DefOSMouseTracker alloc] init];
-    tracking_area = [[NSTrackingArea alloc]
-    initWithRect:NSZeroRect
-         options:NSTrackingMouseEnteredAndExited | NSTrackingInVisibleRect |
-         NSTrackingActiveAlways | NSTrackingCursorUpdate
-           owner:mouse_tracker
-        userInfo:nil];
-    [view addTrackingArea:tracking_area];
-    [tracking_area release];
+
+    // AppKit suppresses cursorUpdate: for NSTrackingActiveAlways areas.
+    // Keep enter/exit events active even when the window is inactive.
+    mouse_tracking_area = [[NSTrackingArea alloc]
+        initWithRect:NSZeroRect
+             options:NSTrackingMouseEnteredAndExited | NSTrackingInVisibleRect | NSTrackingActiveAlways
+               owner:mouse_tracker
+            userInfo:nil];
+    cursor_tracking_area = [[NSTrackingArea alloc]
+        initWithRect:NSZeroRect
+             options:NSTrackingCursorUpdate | NSTrackingInVisibleRect | NSTrackingActiveInKeyWindow
+               owner:view
+            userInfo:nil];
+    [view addTrackingArea:mouse_tracking_area];
+    [view addTrackingArea:cursor_tracking_area];
 }
 
 static void disable_mouse_tracking()
 {
-    if (!tracking_area)
+    if (!mouse_tracker)
     {
         return;
     }
 
-    [dmGraphics::GetNativeOSXNSView() removeTrackingArea:tracking_area];
-    tracking_area = nil;
+    NSView* view = dmGraphics::GetNativeOSXNSView();
+    [view removeTrackingArea:mouse_tracking_area];
+    [view removeTrackingArea:cursor_tracking_area];
+    [mouse_tracking_area release];
+    [cursor_tracking_area release];
+    mouse_tracking_area = nil;
+    cursor_tracking_area = nil;
 
     [mouse_tracker release];
     mouse_tracker = nil;

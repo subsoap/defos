@@ -25,6 +25,7 @@ shared_state = 1
 
 [library]
 include_dirs = defos
+defold_min_version = 1.14.3
 
 [android]
 package = com.subsoap.defos
